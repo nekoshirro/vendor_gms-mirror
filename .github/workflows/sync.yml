@@ -1,0 +1,53 @@
+name: Sync Evolution-X vendor_gms to Codeberg
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Git LFS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git-lfs
+          git lfs install
+
+      - name: Sync Repository and LFS Objects
+        env:
+          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
+          CODEBERG_USER: "nekoshirro"
+          GIT_USER_NAME: "Hafidz Muzakky"
+          GIT_USER_EMAIL: "ais.muzakky@gmail.com"
+          UPSTREAM_REPO: "https://github.com/Evolution-X/vendor_gms.git"
+          CODEBERG_REPO: "https://codeberg.org/nekoshirro/vendor_gms.git"
+          BRANCH: "cnb"
+        run: |
+          git config --global user.name "${GIT_USER_NAME}"
+          git config --global user.email "${GIT_USER_EMAIL}"
+
+          git config --global credential.helper store
+          echo "https://${CODEBERG_USER}:${CODEBERG_TOKEN}@codeberg.org" > ~/.git-credentials
+
+          git clone -b "${BRANCH}" --depth 1 "${UPSTREAM_REPO}" repo
+          cd repo
+
+          git remote add codeberg "${CODEBERG_REPO}"
+          git fetch codeberg "${BRANCH}" || true
+
+          git lfs fetch origin "${BRANCH}"
+
+          cat << 'EOF' > .lfsconfig
+          [lfs]
+              url = "https://codeberg.org/nekoshirro/vendor_gms.git/info/lfs"
+          EOF
+
+          if ! git diff --quiet .lfsconfig; then
+            git add .lfsconfig
+            git commit -m "gms: Update .lfsconfig to Codeberg [skip ci]"
+          fi
+
+          git lfs push --all codeberg
+          git push codeberg "${BRANCH}:${BRANCH}"
