@@ -22,21 +22,25 @@ jobs:
           GIT_USER_NAME: "Hafidz Muzakky"
           GIT_USER_EMAIL: "ais.muzakky@gmail.com"
           UPSTREAM_REPO: "https://github.com/Evolution-X/vendor_gms.git"
-          CODEBERG_REPO: "https://codeberg.org/nekoshirro/vendor_gms.git"
           BRANCH: "cnb"
         run: |
+          if [ -z "${CODEBERG_TOKEN}" ]; then
+            echo "Error: CODEBERG_TOKEN secret is empty or not set."
+            exit 1
+          fi
+
           git config --global user.name "${GIT_USER_NAME}"
           git config --global user.email "${GIT_USER_EMAIL}"
-
-          git config --global credential.helper store
-          echo "https://${CODEBERG_USER}:${CODEBERG_TOKEN}@codeberg.org" > ~/.git-credentials
 
           git clone -b "${BRANCH}" --depth 1 "${UPSTREAM_REPO}" repo
           cd repo
 
-          git remote add codeberg "${CODEBERG_REPO}"
-          git fetch codeberg "${BRANCH}" || true
+          AUTH_REPO="https://${CODEBERG_USER}:${CODEBERG_TOKEN}@codeberg.org/${CODEBERG_USER}/vendor_gms.git"
+          git remote add codeberg "${AUTH_REPO}"
 
+          git config "lfs.https://codeberg.org/${CODEBERG_USER}/vendor_gms.git/info/lfs.locksverify" false
+
+          git fetch codeberg "${BRANCH}" || true
           git lfs fetch origin "${BRANCH}"
 
           cat << 'EOF' > .lfsconfig
