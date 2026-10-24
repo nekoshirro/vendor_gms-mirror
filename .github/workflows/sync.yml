@@ -1,4 +1,4 @@
-name: Sync Evolution-X vendor_gms to Codeberg
+name: Evo Gapps Mirror
 
 on:
   schedule:
@@ -15,7 +15,7 @@ jobs:
           sudo apt-get install -y git-lfs
           git lfs install
 
-      - name: Sync Repository and LFS Objects
+      - name: Mirror Upstream to Codeberg
         env:
           CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
           CODEBERG_USER: "nekoshirro"
@@ -32,16 +32,25 @@ jobs:
           git config --global user.name "${GIT_USER_NAME}"
           git config --global user.email "${GIT_USER_EMAIL}"
 
-          git clone -b "${BRANCH}" --depth 1 "${UPSTREAM_REPO}" repo
+          echo "Cloning upstream repository..."
+          git clone -b "${BRANCH}" "${UPSTREAM_REPO}" repo || exit 1
           cd repo
+
+          echo "Fetching LFS objects from upstream..."
+          git lfs fetch origin "${BRANCH}" || exit 1
+          git lfs checkout || exit 1
+
+          echo "Resetting repository on Codeberg..."
+          curl -s -X DELETE -H "Authorization: token ${CODEBERG_TOKEN}" "https://codeberg.org/api/v1/repos/${CODEBERG_USER}/vendor_gms"
+          sleep 5
+
+          echo "Recreating clean repository on Codeberg..."
+          curl -s -X POST -H "Authorization: token ${CODEBERG_TOKEN}" -H "Content-Type: application/json" -d '{"name":"vendor_gms","private":false,"default_branch":"cnb"}' "https://codeberg.org/api/v1/user/repos"
+          sleep 5
 
           AUTH_REPO="https://${CODEBERG_USER}:${CODEBERG_TOKEN}@codeberg.org/${CODEBERG_USER}/vendor_gms.git"
           git remote add codeberg "${AUTH_REPO}"
-
           git config "lfs.https://codeberg.org/${CODEBERG_USER}/vendor_gms.git/info/lfs.locksverify" false
-
-          git fetch codeberg "${BRANCH}" || true
-          git lfs fetch origin "${BRANCH}"
 
           cat << 'EOF' > .lfsconfig
           [lfs]
@@ -53,5 +62,8 @@ jobs:
             git commit -m "gms: Update .lfsconfig to Codeberg [skip ci]"
           fi
 
-          git lfs push --all codeberg
-          git push codeberg "${BRANCH}:${BRANCH}"
+          echo "Pushing LFS objects for branch ${BRANCH}..."
+          git lfs push codeberg "${BRANCH}"
+
+          echo "Pushing commits to Codeberg..."
+          git push -u codeberg "${BRANCH}:${BRANCH}"
