@@ -39,7 +39,7 @@ jobs:
           cd repo
 
           echo "Fetching LFS objects from upstream..."
-          git lfs fetch origin "${BRANCH}"
+          git lfs fetch --all origin "${BRANCH}" || git lfs fetch origin "${BRANCH}"
           git lfs checkout
 
           PROJECT_PATH="${GITLAB_USER}%2F${GITLAB_REPO}"
@@ -91,6 +91,7 @@ jobs:
           AUTH_REPO="https://oauth2:${GITLAB_TOKEN}@gitlab.com/${GITLAB_USER}/${GITLAB_REPO}.git"
           git remote add gitlab "${AUTH_REPO}"
           git config "lfs.https://gitlab.com/${GITLAB_USER}/${GITLAB_REPO}.git/info/lfs.locksverify" false
+          git config lfs.allowincompletepush true
 
           cat << 'LFS' > .lfsconfig
           [lfs]
@@ -103,7 +104,7 @@ jobs:
           fi
 
           echo "Pushing LFS objects for branch ${BRANCH}..."
-          git lfs push gitlab "${BRANCH}"
+          git lfs push --all gitlab "${BRANCH}"
 
           echo "Pushing commits to GitLab..."
           git push -u gitlab "${BRANCH}:${BRANCH}"
