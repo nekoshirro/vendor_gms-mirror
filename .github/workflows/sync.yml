@@ -15,17 +15,19 @@ jobs:
           sudo apt-get install -y git-lfs
           git lfs install
 
-      - name: Mirror Upstream to Codeberg
+      - name: Mirror Upstream to GitLab
         env:
-          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
-          CODEBERG_USER: "nekoshirro"
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          GITLAB_USER: "nekoshirro"
+          GITLAB_REPO: "vendor_gms"
           GIT_USER_NAME: "Hafidz Muzakky"
           GIT_USER_EMAIL: "ais.muzakky@gmail.com"
           UPSTREAM_REPO: "https://github.com/Evolution-X/vendor_gms.git"
           BRANCH: "cnb"
         run: |
-          if [ -z "${CODEBERG_TOKEN}" ]; then
-            echo "Error: CODEBERG_TOKEN secret is empty or not set."
+          set -e
+          if [ -z "${GITLAB_TOKEN}" ]; then
+            echo "Error: GITLAB_TOKEN secret is empty or not set."
             exit 1
           fi
 
@@ -33,46 +35,75 @@ jobs:
           git config --global user.email "${GIT_USER_EMAIL}"
 
           echo "Cloning upstream repository..."
-          git clone -b "${BRANCH}" "${UPSTREAM_REPO}" repo || exit 1
+          git clone -b "${BRANCH}" "${UPSTREAM_REPO}" repo
           cd repo
 
           echo "Fetching LFS objects from upstream..."
-          git lfs fetch origin "${BRANCH}" || exit 1
-          git lfs checkout || exit 1
+          git lfs fetch origin "${BRANCH}"
+          git lfs checkout
 
-          echo "Resetting repository on Codeberg..."
-          DEL_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE -H "Authorization: token ${CODEBERG_TOKEN}" "https://codeberg.org/api/v1/repos/${CODEBERG_USER}/vendor_gms")
-          if [ "${DEL_STATUS}" != "204" ] && [ "${DEL_STATUS}" != "404" ]; then
-            echo "Error: Failed to delete repository on Codeberg (HTTP ${DEL_STATUS}). Check token permissions."
+          PROJECT_PATH="${GITLAB_USER}%2F${GITLAB_REPO}"
+          API_BASE="https://gitlab.com/api/v4"
+
+          echo "Resetting repository on GitLab..."
+          DEL_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            -X DELETE \
+            -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+            "${API_BASE}/projects/${PROJECT_PATH}")
+          if [ "${DEL_STATUS}" != "202" ] && [ "${DEL_STATUS}" != "204" ] && [ "${DEL_STATUS}" != "404" ]; then
+            echo "Error: Failed to delete repository on GitLab (HTTP ${DEL_STATUS}). Check token permissions."
             exit 1
           fi
-          sleep 5
 
-          echo "Recreating clean repository on Codeberg..."
-          REPO_PAYLOAD='{"name":"vendor_gms","description":"Fork of vendor/gms from Evolution-X due to Evolution-X git was down.","private":false,"default_branch":"cnb"}'
-          CREATE_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "Authorization: token ${CODEBERG_TOKEN}" -H "Content-Type: application/json" -d "${REPO_PAYLOAD}" "https://codeberg.org/api/v1/user/repos")
+          if [ "${DEL_STATUS}" != "404" ]; then
+            echo "Waiting for GitLab project deletion to complete..."
+            for i in $(seq 1 30); do
+              CHECK_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+                -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+                "${API_BASE}/projects/${PROJECT_PATH}")
+              if [ "${CHECK_STATUS}" = "404" ]; then
+                echo "GitLab project deleted."
+                break
+              fi
+              sleep 3
+            done
+          fi
+
+          echo "Recreating clean repository on GitLab..."
+          REPO_PAYLOAD=$(cat <<JSON
+          {"name":"${GITLAB_REPO}","path":"${GITLAB_REPO}","description":"Fork of vendor/gms from Evolution-X due to Evolution-X git was down.","visibility":"public","default_branch":"${BRANCH}","lfs_enabled":true,"initialize_with_readme":false}
+          JSON
+          )
+          CREATE_RESP=$(curl -s -w "\n%{http_code}" \
+            -X POST \
+            -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "${REPO_PAYLOAD}" \
+            "${API_BASE}/projects")
+          CREATE_STATUS=$(echo "${CREATE_RESP}" | tail -n1)
           if [ "${CREATE_STATUS}" != "201" ]; then
-            echo "Error: Failed to create repository on Codeberg (HTTP ${CREATE_STATUS}). Check token permissions."
+            echo "Error: Failed to create repository on GitLab (HTTP ${CREATE_STATUS})."
+            echo "${CREATE_RESP}"
             exit 1
           fi
-          sleep 5
+          sleep 3
 
-          AUTH_REPO="https://${CODEBERG_USER}:${CODEBERG_TOKEN}@codeberg.org/${CODEBERG_USER}/vendor_gms.git"
-          git remote add codeberg "${AUTH_REPO}"
-          git config "lfs.https://codeberg.org/${CODEBERG_USER}/vendor_gms.git/info/lfs.locksverify" false
+          AUTH_REPO="https://oauth2:${GITLAB_TOKEN}@gitlab.com/${GITLAB_USER}/${GITLAB_REPO}.git"
+          git remote add gitlab "${AUTH_REPO}"
+          git config "lfs.https://gitlab.com/${GITLAB_USER}/${GITLAB_REPO}.git/info/lfs.locksverify" false
 
-          cat << 'EOF' > .lfsconfig
+          cat << 'LFS' > .lfsconfig
           [lfs]
-              url = "https://codeberg.org/nekoshirro/vendor_gms.git/info/lfs"
-          EOF
+              url = "https://gitlab.com/nekoshirro/vendor_gms.git/info/lfs"
+          LFS
 
           if ! git diff --quiet .lfsconfig; then
             git add .lfsconfig
-            git commit -m "gms: Update .lfsconfig to Codeberg [skip ci]"
+            git commit -m "gms: Update .lfsconfig to GitLab [skip ci]"
           fi
 
           echo "Pushing LFS objects for branch ${BRANCH}..."
-          git lfs push codeberg "${BRANCH}"
+          git lfs push gitlab "${BRANCH}"
 
-          echo "Pushing commits to Codeberg..."
-          git push -u codeberg "${BRANCH}:${BRANCH}"
+          echo "Pushing commits to GitLab..."
+          git push -u gitlab "${BRANCH}:${BRANCH}"
